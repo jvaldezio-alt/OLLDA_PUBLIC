@@ -9,7 +9,110 @@ from openpyxl.styles import Font, PatternFill, Alignment
 
 # Semantic version shown in the footer (and in offline reports).
 # Bump on every change: MINOR for a new feature, PATCH for fixes/chores/perf.
-APP_VERSION = '1.10.0'
+APP_VERSION = '1.11.0'
+
+# Release notes shown when the version badge in the footer is clicked.
+# Newest first. Add an entry (and bump APP_VERSION) with every change.
+# type: 'feature' | 'fix' | 'perf' | 'chore'
+CHANGELOG = [
+    dict(version='1.11.0', date='2026-11-27', type='feature', title='Browser-aware session cleanup and release notes', items=[
+        'Closing the tab (or New File) releases the analysis on the server about 2 minutes later, deleting its temporary database.',
+        'While the page is open it sends a heartbeat every minute; analyses whose page stopped responding for 30 minutes are removed.',
+        'Closing the tab during parsing stops the parse and frees CPU and disk right away.',
+        'A "Session expired" notice with an "Upload again" button replaces silent errors (e.g. after a server restart).',
+        'Click the version in the footer to see these release notes.',
+    ]),
+    dict(version='1.10.0', date='2026-11-19', type='feature', title='Version in the footer', items=[
+        'The current OLLDA version is shown in the footer, also in downloaded reports.',
+    ]),
+    dict(version='1.9.3', date='2026-11-19', type='fix', title='Fully interactive offline HTML report', items=[
+        'Custom Group By pills are back in the downloaded report, and any combination is computed offline with the same numbers as the online version.',
+        'Failures only (day > hour > IP drill-down) works in the downloaded report.',
+        'IP details opened from the failures drill-down show failures only.',
+        'Sidebar cards (Total Connections, Programs, Services, OS Users) open their details offline.',
+        'Clickable cards now show a "Details" badge, lift on hover and work with the keyboard.',
+    ]),
+    dict(version='1.9.2', date='2026-11-19', type='perf', title='Much faster views on large logs', items=[
+        'Results are pre-aggregated once at the end of parsing, so tables, charts, Connection Map and IP details no longer rescan every connection on each click.',
+        'Numbers are identical to the previous version (validated view by view); views are several times faster, and tens of times on real logs with millions of connections.',
+    ]),
+    dict(version='1.9.1', date='2026-11-19', type='fix', title='No more leftover temporary files', items=[
+        'Excel export is generated in memory instead of leaving a file on the server.',
+        'Upload and extraction temporary files are included in the automatic cleanup.',
+    ]),
+    dict(version='1.9.0', date='2026-11-18', type='feature', title='Automatic cleanup of finished analyses', items=[
+        'Analyses idle for more than 6 hours are removed together with their temporary database.',
+        'Orphan temporary files are cleaned up at startup and periodically.',
+    ]),
+    dict(version='1.8.0', date='2026-09-21', type='feature', title='IP Tree levels, sidebar details and new homepage', items=[
+        'IP Tree: "Expand Level N" button expands one subnet level at a time.',
+        'Sidebar cards (Total Connections, Programs, Services, OS Users) open detail windows with charts.',
+        'New homepage with the OLLDA logo and a fixed footer.',
+        '.tgz files are accepted for upload.',
+    ]),
+    dict(version='1.7.0', date='2026-08-07', type='feature', title='Failures drill-down', items=[
+        'Charts > Failures only: drill down from failures by day to by hour to by IP.',
+        'Clicking an IP opens its details in failures-only mode.',
+    ]),
+    dict(version='1.6.2', date='2026-06-02', type='fix', title='Report download behind the proxy', items=[
+        'Download Report works on the hosted version (relative URL behind the /ollda/ path).',
+    ]),
+    dict(version='1.6.1', date='2026-06-02', type='fix', title='Safer report download', items=[
+        'Download errors show a message instead of leaving the analysis page; the button shows a spinner while generating.',
+    ]),
+    dict(version='1.6.0', date='2026-06-02', type='feature', title='Offline HTML report', items=[
+        'Download Report: a self-contained HTML file with table, charts, IP Tree, error codes and IP details that works without a server.',
+        'Table gains a % Conn. column and clickable IPs that open the detail window.',
+    ]),
+    dict(version='1.5.1', date='2026-05-08', type='fix', title='RAC detection', items=[
+        'Multi-file uploads correctly tell RAC apart from single-instance logs.',
+    ]),
+    dict(version='1.5.0', date='2026-04-28', type='feature', title='Legal disclaimer', items=[
+        'Legal disclaimer window, accepted once per browser, with a link in the footer.',
+    ]),
+    dict(version='1.4.7', date='2026-04-28', type='fix', title='Failures only reset', items=[
+        'Failures only is reset when a new file is loaded; duplicate error items across panels fixed.',
+    ]),
+    dict(version='1.4.6', date='2026-04-28', type='fix', title='Failures only charts', items=[
+        'The Success bar is hidden in Charts and IP Tree when Failures only is active.',
+    ]),
+    dict(version='1.4.5', date='2026-04-28', type='fix', title='English labels', items=[
+        'Start button translated to English.',
+    ]),
+    dict(version='1.4.4', date='2026-04-24', type='fix', title='Light mode file list', items=[
+        'File list colors are readable in light mode.',
+    ]),
+    dict(version='1.4.3', date='2026-04-24', type='chore', title='Personal project notice', items=[
+        'Notice clarifies the tool is not affiliated with Oracle Corp.',
+    ]),
+    dict(version='1.4.2', date='2026-04-24', type='chore', title='Footer and privacy text', items=[
+        'Footer badge removed and privacy notice text updated.',
+    ]),
+    dict(version='1.4.1', date='2026-04-24', type='chore', title='Light mode redesign', items=[
+        'Cleaner light theme for the homepage; light and dark modes fully independent.',
+    ]),
+    dict(version='1.4.0', date='2026-04-23', type='feature', title='Dark / light theme', items=[
+        'Dark/light toggle, remembered by the browser and applied without flashing.',
+        'Tables, IP Tree and charts follow the selected theme.',
+    ]),
+    dict(version='1.3.0', date='2026-04-23', type='feature', title='Compressed uploads', items=[
+        'Upload .gz and .tar.gz files (up to 500 MB compressed), processed in streaming.',
+        'Files from different databases show a warning you can cancel or continue, instead of being blocked.',
+    ]),
+    dict(version='1.2.0', date='2026-04-23', type='feature', title='IP details from Charts and IP Tree', items=[
+        'Clicking a bar (By IP) or a host in the IP Tree opens the IP detail window.',
+        'IP Tree Failures only filter with ORA error breakdown.',
+    ]),
+    dict(version='1.1.0', date='2026-04-22', type='feature', title='RAC and IP Tree', items=[
+        'Upload several listener logs at once (RAC merge).',
+        'IP Network Tree view, Failures only chart and ORA error descriptions.',
+    ]),
+    dict(version='1.0.0', date='2026-04-22', type='feature', title='First release', items=[
+        'Upload a listener.log and follow parsing progress live.',
+        'Group connections by IP, program, host, user, service and more; table with search, charts, Connection Map and IP details.',
+        'Export to Excel.',
+    ]),
+]
 
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 500 * 1024 * 1024  # 500 MB (compressed upload limit)
@@ -17,7 +120,7 @@ app.config['MAX_CONTENT_LENGTH'] = 500 * 1024 * 1024  # 500 MB (compressed uploa
 
 @app.context_processor
 def _inject_version():
-    return {'app_version': APP_VERSION}
+    return {'app_version': APP_VERSION, 'changelog': CHANGELOG}
 
 SESSIONS: dict = {}
 _LOCK = threading.Lock()
@@ -31,7 +134,13 @@ _LOCK = threading.Lock()
 # are only removed based on their mtime, which is refreshed on every access.
 
 SESSION_TTL_SECONDS = max(float(os.environ.get('OLLDA_SESSION_TTL_HOURS', '6')), 0.01) * 3600
-CLEANUP_INTERVAL_SECONDS = max(float(os.environ.get('OLLDA_CLEANUP_INTERVAL_MIN', '15')), 0.1) * 60
+CLEANUP_INTERVAL_SECONDS = max(float(os.environ.get('OLLDA_CLEANUP_INTERVAL_MIN', '5')), 0.1) * 60
+# Browser lifecycle: the page sends a heartbeat every minute while open and a
+# close beacon (pagehide). A session whose page stopped sending heartbeats for
+# HEARTBEAT_TIMEOUT is expired; a close beacon deletes the session after
+# CLOSE_GRACE unless a heartbeat arrives meanwhile (other tab, back/forward).
+HEARTBEAT_TIMEOUT_SECONDS = max(float(os.environ.get('OLLDA_HEARTBEAT_TIMEOUT_MIN', '30')), 0.1) * 60
+CLOSE_GRACE_SECONDS = max(float(os.environ.get('OLLDA_CLOSE_GRACE_SEC', '120')), 1.0)
 TMP_PREFIX = 'ollda_'
 _SQLITE_MAGIC = b'SQLite format 3\x00'
 _JANITOR_PID = None
@@ -111,7 +220,9 @@ def _expire_sessions(now=None):
             if s.get('status') == 'parsing':
                 continue    # worker thread still writing to it
             last = s.get('last_access') or s.get('created_at') or now
-            if now - last > SESSION_TTL_SECONDS:
+            hb = s.get('last_heartbeat')
+            if (now - last > SESSION_TTL_SECONDS
+                    or (hb is not None and now - hb > HEARTBEAT_TIMEOUT_SECONDS)):
                 expired.append(SESSIONS.pop(sid))
     for s in expired:
         _discard_session(s)
@@ -559,6 +670,19 @@ def _compatible_databases(fps):
 
 # ── Worker ─────────────────────────────────────────────────────────────────
 
+class _ParseCancelled(Exception):
+    """Raised inside the worker when its session was closed or cancelled."""
+
+
+def _progress(sid, **fields):
+    """Update a parsing session; abort the worker if the session is gone."""
+    with _LOCK:
+        s = SESSIONS.get(sid)
+        if s is None or s.get('cancel'):
+            raise _ParseCancelled()
+        s.update(fields)
+
+
 def _worker(sid, log_sources, db_path):
     """
     log_sources: list of:
@@ -606,8 +730,7 @@ def _worker(sid, log_sources, db_path):
                 _, _, members = src
                 total += max(sum(sz // 150 for _, sz in members), 1)
         total = max(total, 1)
-        with _LOCK:
-            SESSIONS[sid]['total_lines'] = total
+        _progress(sid, total_lines=total)
 
         batch, parsed, done = [], 0, 0
 
@@ -629,10 +752,8 @@ def _worker(sid, log_sources, db_path):
                                 flush_acc()
                         if done % 10000 == 0:
                             _touch(_source_paths(log_sources))
-                            with _LOCK:
-                                SESSIONS[sid].update(
-                                    parsed=parsed, lines_done=done,
-                                    pct=min(int(100 * done / total), 99))
+                            _progress(sid, parsed=parsed, lines_done=done,
+                                      pct=min(int(100 * done / total), 99))
                 try:
                     os.unlink(src)
                 except Exception:
@@ -672,10 +793,8 @@ def _worker(sid, log_sources, db_path):
                                                 flush_acc()
                                         if done % 10000 == 0:
                                             _touch([tp, *_source_paths(log_sources)])
-                                            with _LOCK:
-                                                SESSIONS[sid].update(
-                                                    parsed=parsed, lines_done=done,
-                                                    pct=min(int(100 * done / total), 99))
+                                            _progress(sid, parsed=parsed, lines_done=done,
+                                                      pct=min(int(100 * done / total), 99))
                             finally:
                                 try:
                                     os.unlink(tp)
@@ -696,10 +815,19 @@ def _worker(sid, log_sources, db_path):
 
         sm = _summary(conn)
         conn.close()
-        with _LOCK:
-            SESSIONS[sid].update(status='ready', parsed=parsed,
-                                 lines_done=done, pct=100, summary=sm,
-                                 last_access=time.time())
+        _progress(sid, status='ready', parsed=parsed,
+                  lines_done=done, pct=100, summary=sm,
+                  last_access=time.time())
+    except _ParseCancelled:
+        # Page closed / session cancelled while parsing: drop the half-built DB
+        try:
+            conn.close()
+        except Exception:
+            pass
+        try:
+            os.unlink(db_path)
+        except Exception:
+            pass
     except Exception as e:
         with _LOCK:
             if sid in SESSIONS:
@@ -867,6 +995,52 @@ def cancel_session(sid):
     if s:
         _discard_session(s)
     return jsonify(ok=True)
+
+
+@app.route('/heartbeat/<sid>', methods=['POST'])
+def heartbeat(sid):
+    """Sent by the page every minute while it is open."""
+    with _LOCK:
+        s = _get_session(sid)
+        if not s:
+            return jsonify(expired=True), 404
+        s['last_heartbeat'] = time.time()
+        s.pop('closing_at', None)
+        status = s.get('status')
+    return jsonify(ok=True, status=status)
+
+
+@app.route('/close/<sid>', methods=['POST'])
+def close_session(sid):
+    """Beacon sent on pagehide. Deletion is deferred by CLOSE_GRACE_SECONDS so a
+    page restored from the back/forward cache or another open tab can keep the
+    session alive with a heartbeat."""
+    now = time.time()
+    with _LOCK:
+        s = SESSIONS.get(sid)
+        if not s:
+            return ('', 204)
+        s['closing_at'] = now
+    t = threading.Timer(CLOSE_GRACE_SECONDS, _finalize_close, args=(sid, now))
+    t.daemon = True
+    t.start()
+    return ('', 204)
+
+
+def _finalize_close(sid, closing_at):
+    with _LOCK:
+        s = SESSIONS.get(sid)
+        if not s or s.get('closing_at') != closing_at:
+            return
+        if (s.get('last_heartbeat') or 0) > closing_at:
+            s.pop('closing_at', None)
+            return
+        SESSIONS.pop(sid)
+        parsing = s.get('status') == 'parsing'
+        if parsing:
+            s['cancel'] = True   # worker aborts, drops its DB and sources
+    if not parsing:
+        _discard_session(s)
 
 
 @app.route('/progress/<sid>')
