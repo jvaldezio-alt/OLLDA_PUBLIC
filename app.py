@@ -9,12 +9,18 @@ from openpyxl.styles import Font, PatternFill, Alignment
 
 # Semantic version shown in the footer (and in offline reports).
 # Bump on every change: MINOR for a new feature, PATCH for fixes/chores/perf.
-APP_VERSION = '1.12.0'
+APP_VERSION = '1.12.1'
 
 # Release notes shown when the version badge in the footer is clicked.
 # Newest first. Add an entry (and bump APP_VERSION) with every change.
 # type: 'feature' | 'fix' | 'perf' | 'chore'
 CHANGELOG = [
+    dict(version='1.12.1', date='2026-12-03', type='fix', title='Lower memory use and no more endless loading', items=[
+        'Parsing uses much less memory (peak about 4x lower on logs with many distinct combinations), so the small server is no longer restarted for lack of memory while you analyse.',
+        'Memory is given back to the server when a parse finishes.',
+        'The results table shows a clear message with a "Try again" button instead of loading forever when the server is busy, slow or the analysis is gone.',
+        'Numbers are unchanged.',
+    ]),
     dict(version='1.12.0', date='2026-12-03', type='feature', title='Server load indicator', items=[
         'The upload and progress screens show how busy the shared server is: analyses open, parses running, CPU and RAM usage.',
         'Green / yellow / red badge with a short note when the server is under high demand, so a slower parse is expected.',
@@ -491,7 +497,24 @@ AGG_KEYS = ['date', 'hour', 'service_name', 'instance_name', 'server_type',
             'program', 'client_host', 'os_user', 'client_ip', 'action',
             'status_code', 'success']
 AGG_NT_KEYS = [k for k in AGG_KEYS if k not in ('date', 'hour')]
-AGG_FLUSH_KEYS = int(os.environ.get('OLLDA_AGG_FLUSH_KEYS', '200000'))
+# Combinations kept in memory before staging to SQLite. Memory per key is
+# ~0.8 KB in Python, so this bounds the parse heap (~40 MB at 50k on logs with
+# one combination per line; 200k peaked at ~150 MB and OOM-killed the 1 GB VPS).
+# Final numbers are identical for any value: agg is rebuilt with GROUP BY.
+AGG_FLUSH_KEYS = int(os.environ.get('OLLDA_AGG_FLUSH_KEYS', '50000'))
+PARSE_CACHE_KB = int(os.environ.get('OLLDA_PARSE_CACHE_MB', '32')) * 1024
+
+
+def _release_memory():
+    """Give freed heap back to the OS after a parse (glibc only; no-op elsewhere),
+    so a 1 GB VPS does not keep the parse peak resident."""
+    import gc
+    gc.collect()
+    try:
+        import ctypes
+        ctypes.CDLL('libc.so.6').malloc_trim(0)
+    except Exception:
+        pass
 
 _AGG_STAGE_DDL = ("CREATE TABLE IF NOT EXISTS agg_stage ("
                   + ', '.join(AGG_KEYS) + ", cnt INTEGER, first_ts TEXT, last_ts TEXT)")
@@ -865,7 +888,7 @@ def _worker(sid, log_sources, db_path):
         # Throw-away session DB: durability is irrelevant, speed is not
         conn.execute('PRAGMA journal_mode=OFF')
         conn.execute('PRAGMA synchronous=OFF')
-        conn.execute('PRAGMA cache_size=-65536')   # 64 MB
+        conn.execute(f'PRAGMA cache_size=-{PARSE_CACHE_KB}')   # 32 MB default
         conn.executescript(DDL)
         conn.execute(_AGG_STAGE_DDL)
 
@@ -1021,6 +1044,8 @@ def _worker(sid, log_sources, db_path):
                     os.unlink(src[1])
                 except Exception:
                     pass
+        acc = batch = None
+        _release_memory()
 
 
 # ── Query builder ──────────────────────────────────────────────────────────

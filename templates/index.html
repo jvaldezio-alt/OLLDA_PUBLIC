@@ -1725,6 +1725,7 @@
   }
 
   // ── Load table data ───────────────────────────────────────────────────────
+  let _tableSeq = 0;
   async function loadTable() {
     document.getElementById('table-area').innerHTML =
       '<div class="table-loading"><span class="spinner"></span>Loading...</div>';
@@ -1741,10 +1742,30 @@
         return;
       }
     } else {
+      // Never leave the spinner forever: timeout, network/server errors and
+      // out-of-order responses (user clicked another view meanwhile) are handled.
+      const seq = ++_tableSeq;
       const params = currentGroupBy.map(g => `g=${g}`).join('&');
-      const res = await fetch(`/query/${session}?${params}&limit=5000`);
-      if (!res.ok) { document.getElementById('table-area').innerHTML = '<div class="table-loading">Error.</div>'; return; }
-      data = await res.json();
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 120000);
+      let msg = null;
+      try {
+        const res = await fetch(`/query/${session}?${params}&limit=5000`, { signal: ctrl.signal });
+        if (res.ok) data = await res.json();
+        else if (res.status === 400) { msg = 'This analysis is no longer available on the server.'; _sendHeartbeat(); }
+        else msg = `The server could not build this view (HTTP ${res.status}). It may be overloaded — please try again.`;
+      } catch (e) {
+        msg = e.name === 'AbortError'
+          ? 'The server took too long to answer. It may be busy — please try again.'
+          : 'Connection to the server was lost. It may be busy or restarting — please try again.';
+      } finally { clearTimeout(timer); }
+      if (seq !== _tableSeq) return;              // a newer request owns the table
+      if (msg) {
+        allHeaders = []; allRows = [];
+        document.getElementById('table-area').innerHTML =
+          `<div class="table-loading">${esc(msg)}<br><button type="button" onclick="loadTable()" style="margin-top:12px;padding:6px 16px;border-radius:99px;border:1px solid var(--primary);background:none;color:var(--primary);font-weight:600;cursor:pointer;">Try again</button></div>`;
+        return;
+      }
     }
 
     allHeaders = data.headers; allRows = data.rows;
