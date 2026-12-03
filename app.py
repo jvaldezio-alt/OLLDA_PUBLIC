@@ -9,12 +9,17 @@ from openpyxl.styles import Font, PatternFill, Alignment
 
 # Semantic version shown in the footer (and in offline reports).
 # Bump on every change: MINOR for a new feature, PATCH for fixes/chores/perf.
-APP_VERSION = '1.11.0'
+APP_VERSION = '1.12.0'
 
 # Release notes shown when the version badge in the footer is clicked.
 # Newest first. Add an entry (and bump APP_VERSION) with every change.
 # type: 'feature' | 'fix' | 'perf' | 'chore'
 CHANGELOG = [
+    dict(version='1.12.0', date='2026-12-03', type='feature', title='Server load indicator', items=[
+        'The upload and progress screens show how busy the shared server is: analyses open, parses running, CPU and RAM usage.',
+        'Green / yellow / red badge with a short note when the server is under high demand, so a slower parse is expected.',
+        'Your own parse is discounted when rating the load; only counts are shown, never data from other users.',
+    ]),
     dict(version='1.11.0', date='2026-11-27', type='feature', title='Browser-aware session cleanup and release notes', items=[
         'Closing the tab (or New File) releases the analysis on the server about 2 minutes later, deleting its temporary database.',
         'While the page is open it sends a heartbeat every minute; analyses whose page stopped responding for 30 minutes are removed.',
@@ -229,7 +234,7 @@ def _expire_sessions(now=None):
     return len(expired)
 
 
-_SWEEP_SUFFIXES = ('.db', '.db-journal', '.tmp', '.log', '.xlsx')
+_SWEEP_SUFFIXES = ('.db', '.db-journal', '.tmp', '.log', '.xlsx', '.parsing')
 
 
 def _sweep_orphan_dbs(now=None):
@@ -306,6 +311,157 @@ def _ensure_janitor():
 @app.before_request
 def _janitor_hook():
     _ensure_janitor()
+
+
+# ── Server load (shown on the upload / progress screens) ──────────────────
+# Counts come from the temp dir, not from SESSIONS, so they are correct across
+# Gunicorn workers: an ollda_*.db whose mtime is recent is an open analysis
+# (every request and heartbeat refreshes it) and an ollda_*.db.parsing marker
+# exists while its parse is running. Only counts are exposed, never names/IPs.
+
+LOAD_ACTIVE_WINDOW_SECONDS = max(float(os.environ.get('OLLDA_LOAD_ACTIVE_MIN', '10')), 0.1) * 60
+PARSING_MARKER_TICK_SECONDS = 20        # running parses refresh their marker this often
+LOAD_PARSING_WINDOW_SECONDS = 120       # older markers were left by a killed process
+PARSING_MARKER_SUFFIX = '.parsing'
+_CPU_LOCK = threading.Lock()
+_CPU_STATE = {'sample': None, 'at': 0.0, 'pct': None}
+_LOAD_CACHE = {'at': 0.0, 'data': None}
+
+
+def _read_proc_stat():
+    """(busy, total) jiffies from /proc/stat, or None outside Linux."""
+    try:
+        with open('/proc/stat') as f:
+            vals = [int(v) for v in f.readline().split()[1:]]
+    except Exception:
+        return None
+    idle = vals[3] + (vals[4] if len(vals) > 4 else 0)   # idle + iowait
+    total = sum(vals[:8])                                   # exclude guest (already in user)
+    return total - idle, total
+
+
+def _cpu_percent():
+    """System-wide CPU usage in %, sampled between calls (cached ~2 s)."""
+    with _CPU_LOCK:
+        now = time.time()
+        st = _CPU_STATE
+        if st['pct'] is not None and now - st['at'] < 2:
+            return st['pct']
+        cur = _read_proc_stat()
+        if cur is None:
+            try:
+                import psutil   # optional, e.g. local Windows runs
+                st['pct'] = round(psutil.cpu_percent(interval=0.2), 1)
+            except Exception:
+                st['pct'] = None
+            st['at'] = now
+            return st['pct']
+        prev = st['sample']
+        if prev is None or now - st['at'] > 60:
+            time.sleep(0.25)            # first call: take a short second sample
+            prev, cur = cur, _read_proc_stat()
+        d_total = cur[1] - prev[1]
+        if d_total > 0:
+            st['pct'] = round(100.0 * (cur[0] - prev[0]) / d_total, 1)
+        st['sample'], st['at'] = cur, time.time()
+        return st['pct']
+
+
+def _mem_percent():
+    try:
+        info = {}
+        with open('/proc/meminfo') as f:
+            for line in f:
+                k, v = line.split(':', 1)
+                info[k] = int(v.split()[0])
+        return round(100.0 * (1 - info['MemAvailable'] / info['MemTotal']), 1)
+    except Exception:
+        pass
+    try:
+        import psutil
+        return round(psutil.virtual_memory().percent, 1)
+    except Exception:
+        return None
+
+
+def _count_activity(now=None):
+    """(open analyses, parses running) across all workers, from temp files."""
+    now = now or time.time()
+    active = parsing = 0
+    tmpdir = tempfile.gettempdir()
+    try:
+        names = os.listdir(tmpdir)
+    except OSError:
+        return 0, 0
+    for name in names:
+        if not name.startswith(TMP_PREFIX):
+            continue
+        if name.endswith('.db'):
+            window = LOAD_ACTIVE_WINDOW_SECONDS
+        elif name.endswith(PARSING_MARKER_SUFFIX):
+            window = LOAD_PARSING_WINDOW_SECONDS
+        else:
+            continue
+        try:
+            if now - os.path.getmtime(os.path.join(tmpdir, name)) > window:
+                continue
+        except OSError:
+            continue
+        if name.endswith('.db'):
+            active += 1
+        else:
+            parsing += 1
+    return active, parsing
+
+
+def _server_load():
+    now = time.time()
+    if _LOAD_CACHE['data'] is not None and now - _LOAD_CACHE['at'] < 2:
+        return dict(_LOAD_CACHE['data'])
+    active, parsing = _count_activity(now)
+    try:
+        load1 = round(os.getloadavg()[0], 2)
+    except (AttributeError, OSError):
+        load1 = None
+    data = dict(active=active, parsing=parsing, cpu=_cpu_percent(),
+                mem=_mem_percent(), load1=load1, cpus=os.cpu_count() or 1)
+    _LOAD_CACHE.update(at=now, data=data)
+    return dict(data)
+
+
+def _load_level(d, self_parsing, self_busy=False):
+    """'low' | 'medium' | 'high'. The caller's own work is discounted: on a
+    small VPS its own upload/parse alone keeps the CPU busy, which is not
+    'other people'. So CPU only counts when the caller is idle."""
+    others_parsing = max(d['parsing'] - (1 if self_parsing else 0), 0)
+    idle = not (self_parsing or self_busy)
+    cpu = d['cpu'] if (d['cpu'] is not None and idle) else 0
+    mem = d['mem'] or 0
+    if others_parsing >= 2 or mem >= 90 or cpu >= 85:
+        return 'high'
+    if others_parsing >= 1 or mem >= 80 or cpu >= 60:
+        return 'medium'
+    return 'low'
+
+
+@app.route('/server-load')
+def server_load():
+    """Aggregate server load for the upload/progress badge (counts only)."""
+    d = _server_load()
+    sid = request.args.get('sid')
+    # The page says whether it is parsing (works with any number of workers);
+    # the SESSIONS lookup is a fallback for the single-worker setup.
+    self_parsing = request.args.get('parsing') == '1'
+    if sid and not self_parsing:
+        with _LOCK:
+            s = SESSIONS.get(sid)
+            self_parsing = bool(s and s.get('status') == 'parsing')
+    d['self_parsing'] = self_parsing
+    d['level'] = _load_level(d, self_parsing,
+                             self_busy=request.args.get('uploading') == '1')
+    resp = jsonify(d)
+    resp.headers['Cache-Control'] = 'no-store'
+    return resp
 
 # ── Parsing ────────────────────────────────────────────────────────────────
 
@@ -690,6 +846,20 @@ def _worker(sid, log_sources, db_path):
       - ('tar', archive_path, [(name,size)]) → streaming tar extraction
     Files/archives are deleted after processing to free disk space.
     """
+    # Marker counted by /server-load as "parse in progress" (any worker)
+    # A ticker refreshes its mtime even during long single steps (line count,
+    # final aggregation), so markers left by a killed process age out quickly.
+    marker = db_path + PARSING_MARKER_SUFFIX
+    parse_done = threading.Event()
+    try:
+        open(marker, 'w').close()
+    except OSError:
+        pass
+
+    def _marker_ticker():
+        while not parse_done.wait(PARSING_MARKER_TICK_SECONDS):
+            _touch([marker])
+    threading.Thread(target=_marker_ticker, name='ollda-parse-marker', daemon=True).start()
     try:
         conn = sqlite3.connect(db_path)
         # Throw-away session DB: durability is irrelevant, speed is not
@@ -751,7 +921,7 @@ def _worker(sid, log_sources, db_path):
                             if len(acc) >= AGG_FLUSH_KEYS:
                                 flush_acc()
                         if done % 10000 == 0:
-                            _touch(_source_paths(log_sources))
+                            _touch([marker, *_source_paths(log_sources)])
                             _progress(sid, parsed=parsed, lines_done=done,
                                       pct=min(int(100 * done / total), 99))
                 try:
@@ -792,7 +962,7 @@ def _worker(sid, log_sources, db_path):
                                             if len(acc) >= AGG_FLUSH_KEYS:
                                                 flush_acc()
                                         if done % 10000 == 0:
-                                            _touch([tp, *_source_paths(log_sources)])
+                                            _touch([tp, marker, *_source_paths(log_sources)])
                                             _progress(sid, parsed=parsed, lines_done=done,
                                                       pct=min(int(100 * done / total), 99))
                             finally:
@@ -834,6 +1004,11 @@ def _worker(sid, log_sources, db_path):
                 SESSIONS[sid].update(status='error', error=str(e),
                                      last_access=time.time())
     finally:
+        parse_done.set()
+        try:
+            os.unlink(marker)
+        except Exception:
+            pass
         # Safety cleanup for any sources not yet deleted
         for src in log_sources:
             if isinstance(src, str):

@@ -391,6 +391,23 @@
     .spinner { display: inline-block; width: 20px; height: 20px; border: 3px solid var(--border);
                border-top-color: var(--primary); border-radius: 50%; animation: spin .7s linear infinite;
                vertical-align: middle; margin-right: 8px; }
+
+    /* Server load badge (upload / progress screens, live app only) */
+    .load-badge { display: none; align-items: flex-start; gap: 9px; text-align: left;
+                  font-size: .78rem; line-height: 1.45; border-radius: 10px; padding: 9px 14px;
+                  border: 1px solid var(--lb-border, rgba(148,163,184,.3));
+                  background: var(--lb-bg, rgba(148,163,184,.08)); }
+    .load-badge.visible { display: flex; }
+    .load-badge .lb-dot { flex-shrink: 0; width: 9px; height: 9px; border-radius: 50%;
+                          margin-top: 4px; background: var(--lb-color, #94A3B8);
+                          box-shadow: 0 0 0 3px var(--lb-bg, rgba(148,163,184,.15)); }
+    .load-badge .lb-msg { font-weight: 600; color: var(--lb-color, #94A3B8); }
+    .load-badge .lb-det { opacity: .85; }
+    .load-badge.low    { --lb-color: #22C55E; --lb-bg: rgba(34,197,94,.08);  --lb-border: rgba(34,197,94,.3); }
+    .load-badge.medium { --lb-color: #EAB308; --lb-bg: rgba(234,179,8,.09);  --lb-border: rgba(234,179,8,.35); }
+    .load-badge.high   { --lb-color: #EF4444; --lb-bg: rgba(239,68,68,.09);  --lb-border: rgba(239,68,68,.38); }
+    #upload-load { margin-bottom: 14px; color: var(--notice-text); }
+    #progress-load { margin-top: 16px; color: var(--muted); }
   </style>
 </head>
 <body>
@@ -470,6 +487,9 @@
         </button>
       </div>
 
+      <!-- Server load (filled by JS; hidden in downloaded reports) -->
+      <div class="load-badge" id="upload-load" role="status" aria-live="polite"></div>
+
       <!-- Personal project disclaimer -->
       <div style="display:flex;align-items:flex-start;gap:10px;background:rgba(251,191,36,.055);
                   border:1px solid rgba(251,191,36,.22);border-radius:10px;padding:12px 16px;
@@ -522,6 +542,7 @@
       <div class="bar-track"><div class="bar-fill" id="bar-fill"></div></div>
       <div class="pct" id="prog-pct">0%</div>
       <div class="stats" id="prog-stats">Uploading...</div>
+      <div class="load-badge" id="progress-load" role="status" aria-live="polite"></div>
       <div id="prog-quote" style="margin-top:22px;min-height:64px;padding:14px 18px;
            border-top:1px solid var(--border);text-align:left;opacity:0;
            transition:opacity .6s ease;">
@@ -1040,6 +1061,59 @@
     const hdr = document.getElementById('main-header');
     if (id === 'sec-upload') hdr.classList.remove('visible');
     else hdr.classList.add('visible');
+    _syncLoadPolling();
+  }
+
+  // ── Server load badge: only on the upload / progress screens ─────────────
+  // Shows how busy the (shared) server is so users understand slow parses.
+  // Counts only, from server-load (relative URL: works behind /ollda/).
+  let _loadTimer = null, _uploading = false;
+  function _activeSection() {
+    const s = document.querySelector('.section.active');
+    return s ? s.id : null;
+  }
+  function _syncLoadPolling() {
+    const sec = _activeSection();
+    const want = !REPORT_MODE && !document.hidden &&
+                 (sec === 'sec-upload' || sec === 'sec-progress');
+    if (want) {
+      _pollLoad();                                  // refresh now on screen change
+      if (_loadTimer) clearInterval(_loadTimer);
+      _loadTimer = setInterval(_pollLoad, 5000);
+    } else if (_loadTimer) {
+      clearInterval(_loadTimer); _loadTimer = null;
+    }
+  }
+  document.addEventListener('visibilitychange', _syncLoadPolling);
+  setTimeout(_syncLoadPolling, 0);   // upload screen is active on page load
+  async function _pollLoad() {
+    const sec = _activeSection();
+    const el = document.getElementById(sec === 'sec-progress' ? 'progress-load' : 'upload-load');
+    if (!el) return;
+    const parsing = sec === 'sec-progress' && !_uploading && session;
+    const qs = new URLSearchParams();
+    if (parsing) { qs.set('parsing', '1'); qs.set('sid', session); }
+    else if (_uploading) qs.set('uploading', '1');
+    let d;
+    try {
+      const r = await fetch('server-load?' + qs, { cache: 'no-store' });
+      if (!r.ok) throw 0;
+      d = await r.json();
+    } catch (e) { el.classList.remove('visible'); return; }
+    if (sec !== _activeSection()) return;          // screen changed meanwhile
+    const msgs = {
+      low:    'Server load is normal',
+      medium: 'Server is moderately busy — processing may take a bit longer',
+      high:   'Server under high demand — processing may take longer than usual',
+    };
+    const parts = [`${d.active} ${d.active === 1 ? 'analysis' : 'analyses'} open`];
+    if (d.parsing) parts.push(`${d.parsing} processing${d.self_parsing ? ' (incl. yours)' : ''}`);
+    if (d.cpu != null) parts.push(`CPU ${Math.round(d.cpu)}%`);
+    if (d.mem != null) parts.push(`RAM ${Math.round(d.mem)}%`);
+    el.className = 'load-badge visible ' + (d.level || 'low');
+    el.innerHTML = `<span class="lb-dot"></span><span><span class="lb-msg">${msgs[d.level] || msgs.low}</span>` +
+                   `<br><span class="lb-det">${parts.join(' · ')}</span></span>`;
+    el.title = 'Shared server: counts of analyses in use by all users (no personal data).';
   }
 
   // ── Upload ────────────────────────────────────────────────────────────────
@@ -1244,6 +1318,7 @@
     const files = [...pendingFiles];
     if (!files.length) return;
     pendingFiles = [];
+    _uploading = true;                  // before show(): badge discounts own upload
     document.getElementById('staged-area').style.display = 'none';
     document.getElementById('prog-title').textContent = files.length === 1 ? 'Parsing File' : 'Parsing Files';
     const labelPre = files.length === 1 ? files[0].name : `${files.length} files (analyzing...)`;
@@ -1259,7 +1334,8 @@
     let resp;
     try {
       resp = await fetch('/upload', { method: 'POST', body: fd });
-    } catch(e) { showError(e); return; }
+    } catch(e) { _uploading = false; showError(e); return; }
+    _uploading = false;
 
     if (!resp.ok) { showError('Upload failed'); return; }
     const data = await resp.json();
