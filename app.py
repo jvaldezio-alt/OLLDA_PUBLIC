@@ -9,12 +9,16 @@ from openpyxl.styles import Font, PatternFill, Alignment
 
 # Semantic version shown in the footer (and in offline reports).
 # Bump on every change: MINOR for a new feature, PATCH for fixes/chores/perf.
-APP_VERSION = '1.13.0'
+APP_VERSION = '1.13.1'
 
 # Release notes shown when the version badge in the footer is clicked.
 # Newest first. Add an entry (and bump APP_VERSION) with every change.
 # type: 'feature' | 'fix' | 'perf' | 'chore'
 CHANGELOG = [
+    dict(version='1.13.1', date='2026-12-03', type='fix', title='Accurate "analyses open" count and faster cleanup', items=[
+        'The server load badge counts only analyses whose page is really open (activity in the last 3 minutes), so it no longer shows analyses lost in a server restart.',
+        'Temporary files left behind by a server restart are deleted after 30 minutes instead of 6 hours, freeing disk space sooner.',
+    ]),
     dict(version='1.13.0', date='2026-12-03', type='feature', title='Real upload progress and fairer load badge', items=[
         'The progress bar shows the real upload progress (MB sent of total) instead of staying at 0% while large files are sent.',
         'A clear "Upload complete — preparing files" step before parsing starts, and clearer upload error messages.',
@@ -150,6 +154,10 @@ _LOCK = threading.Lock()
 # are only removed based on their mtime, which is refreshed on every access.
 
 SESSION_TTL_SECONDS = max(float(os.environ.get('OLLDA_SESSION_TTL_HOURS', '6')), 0.01) * 3600
+# Files not owned by this process are orphans (left by a restart/OOM kill, or
+# by another worker) once untouched for ORPHAN_AGE: an open page refreshes its
+# DB every minute (heartbeat) and a running parse every 20 s (marker ticker).
+ORPHAN_AGE_SECONDS = max(float(os.environ.get('OLLDA_ORPHAN_MIN', '30')), 1.0) * 60
 CLEANUP_INTERVAL_SECONDS = max(float(os.environ.get('OLLDA_CLEANUP_INTERVAL_MIN', '5')), 0.1) * 60
 # Browser lifecycle: the page sends a heartbeat every minute while open and a
 # close beacon (pagehide). A session whose page stopped sending heartbeats for
@@ -251,7 +259,7 @@ _SWEEP_SUFFIXES = ('.db', '.db-journal', '.tmp', '.log', '.xlsx', '.parsing')
 def _sweep_orphan_dbs(now=None):
     """Remove OLLDA temp files (ollda_*.db/.tmp/.log/.xlsx, plus legacy tmp*.db
     SQLite files) that are not owned by this process and whose mtime is older
-    than the TTL (safe across workers: in-use files get their mtime refreshed)."""
+    than ORPHAN_AGE (safe across workers: in-use files get their mtime refreshed)."""
     now = now or time.time()
     with _LOCK:
         owned = set()
@@ -274,7 +282,7 @@ def _sweep_orphan_dbs(now=None):
         if path in owned:
             continue
         try:
-            if now - os.path.getmtime(path) <= SESSION_TTL_SECONDS:
+            if now - os.path.getmtime(path) <= ORPHAN_AGE_SECONDS:
                 continue
         except OSError:
             continue
@@ -330,7 +338,7 @@ def _janitor_hook():
 # (every request and heartbeat refreshes it) and an ollda_*.db.parsing marker
 # exists while its parse is running. Only counts are exposed, never names/IPs.
 
-LOAD_ACTIVE_WINDOW_SECONDS = max(float(os.environ.get('OLLDA_LOAD_ACTIVE_MIN', '10')), 0.1) * 60
+LOAD_ACTIVE_WINDOW_SECONDS = max(float(os.environ.get('OLLDA_LOAD_ACTIVE_MIN', '3')), 0.1) * 60
 PARSING_MARKER_TICK_SECONDS = 20        # running parses refresh their marker this often
 LOAD_PARSING_WINDOW_SECONDS = 120       # older markers were left by a killed process
 PARSING_MARKER_SUFFIX = '.parsing'
@@ -890,7 +898,7 @@ def _worker(sid, log_sources, db_path):
 
     def _marker_ticker():
         while not parse_done.wait(PARSING_MARKER_TICK_SECONDS):
-            _touch([marker])
+            _touch([marker, db_path, *_source_paths(log_sources)])
     threading.Thread(target=_marker_ticker, name='ollda-parse-marker', daemon=True).start()
     try:
         conn = sqlite3.connect(db_path)
