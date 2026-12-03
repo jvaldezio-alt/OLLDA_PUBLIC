@@ -1333,12 +1333,17 @@
 
     let resp;
     try {
-      resp = await fetch('/upload', { method: 'POST', body: fd });
-    } catch(e) { _uploading = false; showError(e); return; }
+      resp = await _uploadWithProgress('/upload', fd);
+    } catch(e) { _uploading = false; showError(e.message || e); return; }
     _uploading = false;
 
-    if (!resp.ok) { showError('Upload failed'); return; }
-    const data = await resp.json();
+    if (!resp.ok) {
+      let msg = `Upload failed (HTTP ${resp.status})`;
+      try { msg = resp.json().error || msg; } catch (e) {}
+      if (resp.status === 413) msg = 'File too large for the server upload limit.';
+      showError(msg); return;
+    }
+    const data = resp.json();
     _startHeartbeat(data.session_id);
 
     // Update label with correct environment type once backend responds
@@ -1396,6 +1401,31 @@
     showParseQuote();
     _listenProgress(sid);
   }
+  // XHR instead of fetch only for the upload: fetch cannot report upload
+  // progress, so large files looked stuck at 0%. Resolves like a tiny Response.
+  function _uploadWithProgress(url, body) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', url);
+      const mb = n => (n / 1048576).toFixed(n < 10485760 ? 1 : 0);
+      xhr.upload.onprogress = e => {
+        if (!e.lengthComputable || !e.total) return;
+        const pct = Math.min(Math.floor(100 * e.loaded / e.total), 100);
+        updateBar(pct, `Uploading... ${mb(e.loaded)} of ${mb(e.total)} MB`);
+      };
+      xhr.upload.onload = () =>
+        updateBar(100, 'Upload complete — preparing files on the server...');
+      xhr.onload = () => resolve({
+        ok: xhr.status >= 200 && xhr.status < 300,
+        status: xhr.status,
+        json: () => JSON.parse(xhr.responseText),
+      });
+      xhr.onerror = () => reject(new Error('Network error during upload'));
+      xhr.onabort = () => reject(new Error('Upload aborted'));
+      xhr.send(body);
+    });
+  }
+
   function updateBar(pct, msg) {
     document.getElementById('bar-fill').style.width   = pct + '%';
     document.getElementById('prog-pct').textContent   = pct + '%';

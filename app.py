@@ -9,12 +9,17 @@ from openpyxl.styles import Font, PatternFill, Alignment
 
 # Semantic version shown in the footer (and in offline reports).
 # Bump on every change: MINOR for a new feature, PATCH for fixes/chores/perf.
-APP_VERSION = '1.12.1'
+APP_VERSION = '1.13.0'
 
 # Release notes shown when the version badge in the footer is clicked.
 # Newest first. Add an entry (and bump APP_VERSION) with every change.
 # type: 'feature' | 'fix' | 'perf' | 'chore'
 CHANGELOG = [
+    dict(version='1.13.0', date='2026-12-03', type='feature', title='Real upload progress and fairer load badge', items=[
+        'The progress bar shows the real upload progress (MB sent of total) instead of staying at 0% while large files are sent.',
+        'A clear "Upload complete — preparing files" step before parsing starts, and clearer upload error messages.',
+        'Server load badge: a single parse that keeps the small server CPU busy now shows yellow (moderately busy) instead of red; red is for two or more parses, very high memory, or high CPU not explained by parses.',
+    ]),
     dict(version='1.12.1', date='2026-12-03', type='fix', title='Lower memory use and no more endless loading', items=[
         'Parsing uses much less memory (peak about 4x lower on logs with many distinct combinations), so the small server is no longer restarted for lack of memory while you analyse.',
         'Memory is given back to the server when a parse finishes.',
@@ -438,10 +443,14 @@ def _server_load():
 def _load_level(d, self_parsing, self_busy=False):
     """'low' | 'medium' | 'high'. The caller's own work is discounted: on a
     small VPS its own upload/parse alone keeps the CPU busy, which is not
-    'other people'. So CPU only counts when the caller is idle."""
+    'other people'. So CPU only counts when the caller is idle.
+    Likewise, when running parses alone can saturate every core (parses >=
+    CPUs), high CPU is already explained by the parse count, which decides
+    the level; CPU then only adds when nothing explains it."""
     others_parsing = max(d['parsing'] - (1 if self_parsing else 0), 0)
     idle = not (self_parsing or self_busy)
-    cpu = d['cpu'] if (d['cpu'] is not None and idle) else 0
+    explained = d['parsing'] >= (d.get('cpus') or 1)
+    cpu = d['cpu'] if (d['cpu'] is not None and idle and not explained) else 0
     mem = d['mem'] or 0
     if others_parsing >= 2 or mem >= 90 or cpu >= 85:
         return 'high'
